@@ -213,12 +213,18 @@ def get_demand_forecasts():
 TREND_RANK = {'increasing': 0, 'stable': 1}
 
 def _restock_candidates() -> list:
-    """Eligible forecast items with the quantity needed, ranked by priority."""
+    """Eligible forecast items with the quantity still needed (net of submitted
+    restock orders), ranked by priority."""
+    already_ordered = {}
+    for order in restock_orders:
+        for item in order['items']:
+            already_ordered[item['sku']] = already_ordered.get(item['sku'], 0) + item['quantity']
     candidates = []
     for f in demand_forecasts:
         if f['trend'] not in TREND_RANK or not f.get('unit_cost') or f.get('lead_time_days') is None:
             continue
-        qty = max(f['forecasted_demand'] - f['current_demand'], 0)
+        gap = f['forecasted_demand'] - f['current_demand']
+        qty = max(gap - already_ordered.get(f['item_sku'], 0), 0)
         if qty > 0:
             candidates.append((f, qty))
     candidates.sort(key=lambda c: (TREND_RANK[c[0]['trend']], -c[1]))
@@ -234,8 +240,8 @@ def _restock_item(f: dict, qty: int) -> dict:
 @app.get("/api/restocking/recommendations", response_model=RestockRecommendations)
 def get_restock_recommendations(budget: float = 0):
     """Recommend forecast items to restock within the budget (priority-ranked greedy fill)"""
-    if budget < 0:
-        raise HTTPException(status_code=400, detail="Budget must not be negative")
+    if not math.isfinite(budget) or budget < 0:
+        raise HTTPException(status_code=400, detail="Budget must be a finite, non-negative number")
     candidates = _restock_candidates()
     max_budget = round(sum(qty * f['unit_cost'] for f, qty in candidates), 2)
     remaining = budget

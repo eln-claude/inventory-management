@@ -43,6 +43,27 @@ class TestRestockRecommendations:
     def test_negative_budget_rejected(self, client):
         assert client.get("/api/restocking/recommendations?budget=-1").status_code == 400
 
+    @pytest.mark.parametrize("budget", ["inf", "-inf", "nan"])
+    def test_non_finite_budget_rejected(self, client, budget):
+        assert client.get(f"/api/restocking/recommendations?budget={budget}").status_code == 400
+
+    def test_submitted_order_reduces_recommendations(self, client):
+        before = client.get("/api/restocking/recommendations?budget=0").json()["max_budget"]
+        full = client.get(f"/api/restocking/recommendations?budget={before}").json()
+        payload = {"budget": full["budget"],
+                   "items": [{"sku": i["sku"], "quantity": i["quantity"]} for i in full["items"]]}
+        assert client.post("/api/restocking/orders", json=payload).status_code == 201
+        after = client.get(f"/api/restocking/recommendations?budget={before}").json()
+        assert after["items"] == []
+        assert after["max_budget"] == 0
+
+    def test_partial_order_reduces_quantity(self, client):
+        sku = "WDG-001"  # forecast gap is 150 units
+        client.post("/api/restocking/orders",
+                    json={"budget": 1000, "items": [{"sku": sku, "quantity": 40}]})
+        items = client.get("/api/restocking/recommendations?budget=100000").json()["items"]
+        assert next(i["quantity"] for i in items if i["sku"] == sku) == 110
+
 
 class TestRestockOrders:
     def test_place_order_returns_lead_time(self, client):

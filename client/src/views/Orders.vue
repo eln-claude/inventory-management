@@ -33,7 +33,7 @@
                   {{ item.sku }} x {{ item.quantity }}
                 </div>
               </td>
-              <td><strong>{{ currencySymbol }}{{ order.total_cost.toLocaleString() }}</strong></td>
+              <td><strong>{{ formatMoney(order.total_cost) }}</strong></td>
               <td>{{ t('restocking.days', { count: order.lead_time_days }) }}</td>
               <td>{{ formatDate(order.expected_delivery) }}</td>
             </tr>
@@ -120,6 +120,7 @@ import { ref, onMounted, watch, computed } from 'vue'
 import { api } from '../api'
 import { useFilters } from '../composables/useFilters'
 import { useI18n } from '../composables/useI18n'
+import { formatCurrencyWithDecimals } from '../utils/currency'
 
 export default {
   name: 'Orders',
@@ -196,10 +197,18 @@ export default {
       return statusMap[status] || 'info'
     }
 
+    const formatMoney = (amount) => formatCurrencyWithDecimals(amount, currentCurrency.value, 2)
+
     const formatDate = (dateString) => {
       const { currentLocale } = useI18n()
       const locale = currentLocale.value === 'ja' ? 'ja-JP' : 'en-US'
-      return new Date(dateString).toLocaleDateString(locale, {
+      if (!dateString) return '-'
+      const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateString)
+      const date = dateOnly
+        ? new Date(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3]))
+        : new Date(dateString)
+      if (isNaN(date.getTime())) return dateString
+      return date.toLocaleDateString(locale, {
         year: 'numeric',
         month: 'short',
         day: 'numeric'
@@ -222,6 +231,7 @@ export default {
       getOrdersByStatus,
       getOrderStatusClass,
       formatDate,
+      formatMoney,
       currencySymbol,
       translateProductName,
       translateCustomerName

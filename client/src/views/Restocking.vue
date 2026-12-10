@@ -11,7 +11,7 @@
       <div class="card budget-card">
         <div class="budget-row">
           <label for="restock-budget" class="budget-label">{{ t('restocking.budgetSlider') }}</label>
-          <span class="budget-amount">{{ currencySymbol }}{{ budget.toLocaleString() }}</span>
+          <span class="budget-amount">{{ money(effectiveBudget) }}</span>
         </div>
         <input
           id="restock-budget"
@@ -19,28 +19,28 @@
           type="range"
           class="budget-slider"
           min="0"
-          :max="maxBudget"
+          :max="sliderMax"
           :step="step"
           :aria-label="t('restocking.budgetSlider')"
         />
         <div class="budget-scale">
-          <span>{{ currencySymbol }}0</span>
-          <span>{{ currencySymbol }}{{ maxBudget.toLocaleString() }}</span>
+          <span>{{ money(0) }}</span>
+          <span>{{ money(maxBudget) }}</span>
         </div>
       </div>
 
       <div class="stats-grid">
         <div class="stat-card info">
           <div class="stat-label">{{ t('restocking.budget') }}</div>
-          <div class="stat-value">{{ currencySymbol }}{{ budget.toLocaleString() }}</div>
+          <div class="stat-value">{{ money(effectiveBudget) }}</div>
         </div>
         <div class="stat-card success">
           <div class="stat-label">{{ t('restocking.plannedSpend') }}</div>
-          <div class="stat-value">{{ currencySymbol }}{{ totalCost.toLocaleString() }}</div>
+          <div class="stat-value">{{ money(totalCost) }}</div>
         </div>
         <div class="stat-card warning">
           <div class="stat-label">{{ t('restocking.remaining') }}</div>
-          <div class="stat-value">{{ currencySymbol }}{{ remaining.toLocaleString() }}</div>
+          <div class="stat-value">{{ money(remaining) }}</div>
         </div>
         <div class="stat-card">
           <div class="stat-label">{{ t('restocking.leadTime') }}</div>
@@ -62,7 +62,7 @@
             <button
               type="button"
               class="place-order-btn"
-              :disabled="items.length === 0 || submitting || refreshing"
+              :disabled="items.length === 0 || submitting || refreshing || pending"
               @click="placeOrder"
             >
               {{ submitting ? t('restocking.placing') : t('restocking.placeOrder') }}
@@ -92,8 +92,8 @@
                   <span :class="['badge', item.trend]">{{ t(`trends.${item.trend}`) }}</span>
                 </td>
                 <td>{{ item.quantity.toLocaleString() }}</td>
-                <td>{{ currencySymbol }}{{ item.unit_cost.toLocaleString() }}</td>
-                <td><strong>{{ currencySymbol }}{{ item.line_total.toLocaleString() }}</strong></td>
+                <td>{{ money(item.unit_cost) }}</td>
+                <td><strong>{{ money(item.line_total) }}</strong></td>
                 <td>{{ t('restocking.days', { count: item.lead_time_days }) }}</td>
               </tr>
             </tbody>
@@ -108,6 +108,7 @@
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { api } from '../api'
 import { useI18n } from '../composables/useI18n'
+import { formatCurrencyWithDecimals } from '../utils/currency'
 
 const DEBOUNCE_MS = 250
 const DEFAULT_BUDGET_RATIO = 0.4
@@ -117,12 +118,11 @@ export default {
   setup() {
     const { t, currentCurrency, translateProductName } = useI18n()
 
-    const currencySymbol = computed(() => {
-      return currentCurrency.value === 'JPY' ? '¥' : '$'
-    })
+    const money = (amount) => formatCurrencyWithDecimals(amount, currentCurrency.value, 2)
 
     const loading = ref(true)
     const refreshing = ref(false)
+    const pending = ref(false)
     const submitting = ref(false)
     const error = ref(null)
     const orderMessage = ref('')
@@ -130,9 +130,11 @@ export default {
     const budget = ref(0)
     const recommendation = ref(null)
 
+    // The slider's last step may overshoot maxBudget; never use more than maxBudget
+    const effectiveBudget = computed(() => Math.min(budget.value, maxBudget.value))
     const items = computed(() => (recommendation.value ? recommendation.value.items : []))
     const totalCost = computed(() => (recommendation.value ? recommendation.value.total_cost : 0))
-    const remaining = computed(() => (recommendation.value ? recommendation.value.remaining : budget.value))
+    const remaining = computed(() => (recommendation.value ? recommendation.value.remaining : effectiveBudget.value))
     const leadTimeDays = computed(() => (recommendation.value ? recommendation.value.lead_time_days : 0))
 
     const step = computed(() => {
@@ -141,18 +143,23 @@ export default {
       return 1
     })
 
+    const sliderMax = computed(() => Math.ceil(maxBudget.value / step.value) * step.value)
+
     let requestId = 0
     let debounceTimer = null
 
     const loadRecommendations = async () => {
       const current = ++requestId
+      pending.value = false
       try {
         refreshing.value = true
         error.value = null
-        const data = await api.getRestockRecommendations(budget.value)
+        const data = await api.getRestockRecommendations(effectiveBudget.value)
         // Ignore stale responses when the slider moved again
         if (current !== requestId) return
         recommendation.value = data
+        // Submitted orders shrink the remaining need, so keep the slider range in sync
+        maxBudget.value = data.max_budget
       } catch (err) {
         if (current !== requestId) return
         error.value = t('restocking.loadFailed') + ': ' + (err.response?.data?.detail || err.message)
@@ -182,21 +189,25 @@ export default {
       }
     }
 
+    // Only a slider move clears the confirmation; maxBudget shrinking after an order must not
     watch(budget, () => {
       orderMessage.value = ''
+    })
+
+    watch(effectiveBudget, () => {
+      pending.value = true
       clearTimeout(debounceTimer)
       debounceTimer = setTimeout(loadRecommendations, DEBOUNCE_MS)
     })
 
     const placeOrder = async () => {
-      if (items.value.length === 0 || submitting.value) return
-      clearTimeout(debounceTimer)
+      if (items.value.length === 0 || submitting.value || pending.value || !recommendation.value) return
       try {
         submitting.value = true
         error.value = null
         orderMessage.value = ''
         const order = await api.placeRestockOrder({
-          budget: budget.value,
+          budget: recommendation.value.budget,
           items: items.value.map(item => ({ sku: item.sku, quantity: item.quantity }))
         })
         orderMessage.value = t('restocking.orderPlaced', { orderNumber: order.order_number })
@@ -214,7 +225,10 @@ export default {
 
     return {
       t,
-      currencySymbol,
+      money,
+      pending,
+      effectiveBudget,
+      sliderMax,
       translateProductName,
       loading,
       refreshing,
