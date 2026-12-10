@@ -247,13 +247,13 @@ export default {
 
 .submitted-empty {
   padding: 1.5rem;
-  color: #64748b;
+  color: var(--text-muted);
   text-align: center;
 }
 
 .submitted-item {
   font-size: 0.875rem;
-  color: #0f172a;
+  color: var(--text-strong);
 }
 
 /* Fixed table layout to prevent column shifting */

@@ -226,6 +226,9 @@ export default {
   --overlay: rgba(0, 0, 0, 0.5);
   --series-revenue: #0f172a;
   --btn-dark: #475569;
+  --btn-primary-bg: #0f172a;
+  --btn-primary-hover: #1e293b;
+  --btn-disabled-bg: #cbd5e1;
   --shadow-color: rgba(0, 0, 0, 0.06);
   color-scheme: light;
 }
@@ -271,6 +274,9 @@ export default {
   --overlay: rgba(0, 0, 0, 0.7);
   --series-revenue: #94a3b8;
   --btn-dark: #475569;
+  --btn-primary-bg: #3b82f6;
+  --btn-primary-hover: #2563eb;
+  --btn-disabled-bg: #334155;
   --shadow-color: rgba(0, 0, 0, 0.4);
   color-scheme: dark;
 }
