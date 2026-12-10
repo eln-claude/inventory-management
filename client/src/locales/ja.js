@@ -347,6 +347,12 @@ export default {
   },
 
   // Language
+  theme: {
+    toggle: 'ダークモードの切り替え',
+    switchToDark: 'ダークモードに切り替え',
+    switchToLight: 'ライトモードに切り替え'
+  },
+
   language: {
     english: 'English',
     japanese: '日本語',

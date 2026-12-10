@@ -264,7 +264,7 @@ export default {
 .budget-label {
   font-size: 0.875rem;
   font-weight: 600;
-  color: #64748b;
+  color: var(--text-muted);
   text-transform: uppercase;
   letter-spacing: 0.05em;
 }
@@ -272,19 +272,19 @@ export default {
 .budget-amount {
   font-size: 1.5rem;
   font-weight: 700;
-  color: #0f172a;
+  color: var(--text-strong);
 }
 
 .budget-slider {
   width: 100%;
-  accent-color: #0f172a;
+  accent-color: var(--text-strong);
 }
 
 .budget-scale {
   display: flex;
   justify-content: space-between;
   font-size: 0.813rem;
-  color: #64748b;
+  color: var(--text-muted);
   margin-top: 0.25rem;
 }
 
@@ -303,15 +303,15 @@ export default {
 }
 
 .notice-success {
-  background: #d1fae5;
-  border: 1px solid #a7f3d0;
-  color: #065f46;
+  background: var(--green-bg);
+  border: 1px solid var(--green-border);
+  color: var(--green-text);
 }
 
 .notice-error {
-  background: #fee2e2;
-  border: 1px solid #fecaca;
-  color: #991b1b;
+  background: var(--red-soft);
+  border: 1px solid var(--red-bg);
+  color: var(--red-text);
 }
 
 .recs-header {
@@ -329,12 +329,12 @@ export default {
 
 .refreshing {
   font-size: 0.813rem;
-  color: #64748b;
+  color: var(--text-muted);
 }
 
 .place-order-btn {
   padding: 0.5rem 1.25rem;
-  background: #0f172a;
+  background: var(--btn-primary-bg);
   color: white;
   border: none;
   border-radius: 6px;
@@ -345,17 +345,17 @@ export default {
 }
 
 .place-order-btn:hover:not(:disabled) {
-  background: #1e293b;
+  background: var(--btn-primary-hover);
 }
 
 .place-order-btn:disabled {
-  background: #cbd5e1;
+  background: var(--btn-disabled-bg);
   cursor: not-allowed;
 }
 
 .empty-state {
   padding: 2rem 1rem;
   text-align: center;
-  color: #64748b;
+  color: var(--text-muted);
 }
 </style>
