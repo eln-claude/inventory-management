@@ -1,6 +1,8 @@
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from typing import List, Optional
+from datetime import date, timedelta
+import math
 from pydantic import BaseModel
 from mock_data import inventory_items, orders, demand_forecasts, backlog_items, spending_summary, monthly_spending, category_spending, recent_transactions, purchase_orders
 
@@ -89,6 +91,8 @@ class DemandForecast(BaseModel):
     forecasted_demand: int
     trend: str
     period: str
+    unit_cost: Optional[float] = None
+    lead_time_days: Optional[int] = None
 
 class BacklogItem(BaseModel):
     id: str
@@ -119,6 +123,45 @@ class CreatePurchaseOrderRequest(BaseModel):
     unit_cost: float
     expected_delivery_date: str
     notes: Optional[str] = None
+
+class RestockItem(BaseModel):
+    sku: str
+    name: str
+    quantity: int
+    unit_cost: float
+    line_total: float
+    lead_time_days: int
+    trend: str
+
+class RestockRecommendations(BaseModel):
+    budget: float
+    total_cost: float
+    remaining: float
+    max_budget: float
+    lead_time_days: int
+    items: List[RestockItem]
+
+class RestockLine(BaseModel):
+    sku: str
+    quantity: int
+
+class RestockOrderRequest(BaseModel):
+    budget: float
+    items: List[RestockLine]
+
+class RestockOrder(BaseModel):
+    id: str
+    order_number: str
+    items: List[RestockItem]
+    total_cost: float
+    budget: float
+    submitted_date: str
+    lead_time_days: int
+    expected_delivery: str
+    status: str
+
+# Submitted restocking orders (in-memory only, reset on restart)
+restock_orders: List[dict] = []
 
 # API endpoints
 @app.get("/")
@@ -165,6 +208,87 @@ def get_order(order_id: str):
 def get_demand_forecasts():
     """Get demand forecasts"""
     return demand_forecasts
+
+# Restocking
+TREND_RANK = {'increasing': 0, 'stable': 1}
+
+def _restock_candidates() -> list:
+    """Eligible forecast items with the quantity needed, ranked by priority."""
+    candidates = []
+    for f in demand_forecasts:
+        if f['trend'] not in TREND_RANK or not f.get('unit_cost') or f.get('lead_time_days') is None:
+            continue
+        qty = max(f['forecasted_demand'] - f['current_demand'], 0)
+        if qty > 0:
+            candidates.append((f, qty))
+    candidates.sort(key=lambda c: (TREND_RANK[c[0]['trend']], -c[1]))
+    return candidates
+
+def _restock_item(f: dict, qty: int) -> dict:
+    return {
+        "sku": f['item_sku'], "name": f['item_name'], "quantity": qty,
+        "unit_cost": f['unit_cost'], "line_total": round(qty * f['unit_cost'], 2),
+        "lead_time_days": f['lead_time_days'], "trend": f['trend'],
+    }
+
+@app.get("/api/restocking/recommendations", response_model=RestockRecommendations)
+def get_restock_recommendations(budget: float = 0):
+    """Recommend forecast items to restock within the budget (priority-ranked greedy fill)"""
+    if budget < 0:
+        raise HTTPException(status_code=400, detail="Budget must not be negative")
+    candidates = _restock_candidates()
+    max_budget = round(sum(qty * f['unit_cost'] for f, qty in candidates), 2)
+    remaining = budget
+    items = []
+    for f, qty in candidates:
+        affordable = min(qty, math.floor(round(remaining / f['unit_cost'], 6)))
+        if affordable < 1:
+            continue
+        item = _restock_item(f, affordable)
+        items.append(item)
+        remaining = round(remaining - item['line_total'], 2)
+    total = round(sum(i['line_total'] for i in items), 2)
+    return {
+        "budget": budget, "total_cost": total, "remaining": round(budget - total, 2),
+        "max_budget": max_budget,
+        "lead_time_days": max((i['lead_time_days'] for i in items), default=0),
+        "items": items,
+    }
+
+@app.post("/api/restocking/orders", response_model=RestockOrder, status_code=201)
+def create_restock_order(request: RestockOrderRequest):
+    """Submit a restocking order (stored in memory)"""
+    if not request.items:
+        raise HTTPException(status_code=400, detail="Order must contain at least one item")
+    forecasts = {f['item_sku']: f for f in demand_forecasts if f.get('unit_cost') and f.get('lead_time_days') is not None}
+    items = []
+    for line in request.items:
+        f = forecasts.get(line.sku)
+        if not f:
+            raise HTTPException(status_code=400, detail=f"Unknown SKU {line.sku}")
+        if line.quantity <= 0:
+            raise HTTPException(status_code=400, detail=f"Quantity for {line.sku} must be positive")
+        items.append(_restock_item(f, line.quantity))
+    total = round(sum(i['line_total'] for i in items), 2)
+    if total > request.budget:
+        raise HTTPException(status_code=400, detail="Order total exceeds budget")
+    lead = max(i['lead_time_days'] for i in items)
+    today = date.today()
+    order = {
+        "id": str(len(restock_orders) + 1),
+        "order_number": f"RST-{today.year}-{len(restock_orders) + 1:04d}",
+        "items": items, "total_cost": total, "budget": request.budget,
+        "submitted_date": today.isoformat(), "lead_time_days": lead,
+        "expected_delivery": (today + timedelta(days=lead)).isoformat(),
+        "status": "Submitted",
+    }
+    restock_orders.append(order)
+    return order
+
+@app.get("/api/restocking/orders", response_model=List[RestockOrder])
+def get_restock_orders():
+    """Get submitted restocking orders, newest first"""
+    return list(reversed(restock_orders))
 
 @app.get("/api/backlog", response_model=List[BacklogItem])
 def get_backlog():
